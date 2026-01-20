@@ -60,7 +60,7 @@ public class VisionActivity extends AppCompatActivity {
 
     private static final int CAMERA_REQUEST_CODE = 10;
     // Your API Key
-    private final String GEMINI_API_KEY = "YOUR_GEMINI_API_KEY";
+    private final String GEMINI_API_KEY = "API KEY";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
