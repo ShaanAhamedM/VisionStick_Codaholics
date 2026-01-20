@@ -5,6 +5,7 @@ import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.Looper; // Added for thread safety
 import android.speech.tts.TextToSpeech;
 import android.util.Log;
 import android.widget.ImageButton;
@@ -32,11 +33,9 @@ import com.google.ai.client.generativeai.type.Content;
 import com.google.ai.client.generativeai.type.GenerateContentResponse;
 
 import org.tensorflow.lite.support.image.TensorImage;
-import org.tensorflow.lite.task.vision.detector.Detection;
 import org.tensorflow.lite.task.vision.detector.ObjectDetector;
 
 import java.io.IOException;
-import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -45,7 +44,6 @@ import java.util.concurrent.Executors;
 public class VisionActivity extends AppCompatActivity {
 
     private PreviewView viewFinder;
-    // DELETED: tvResult and tvAnalysis variables (Cleanup)
     private ImageButton btnBack;
 
     // AI Engines
@@ -67,10 +65,8 @@ public class VisionActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_vision);
 
-        // 1. UI Links (Cleaned)
+        // 1. UI Links
         viewFinder = findViewById(R.id.viewFinder);
-        // DELETED: findViewById for text views
-
         btnBack = findViewById(R.id.btnBack);
         btnBack.setOnClickListener(v -> finish());
 
@@ -86,7 +82,7 @@ public class VisionActivity extends AppCompatActivity {
             }
         });
 
-        // 4. Load TFLite Model (Silent Mode)
+        // 4. Load TFLite Model
         try {
             ObjectDetector.ObjectDetectorOptions options = ObjectDetector.ObjectDetectorOptions.builder()
                     .setMaxResults(1)
@@ -106,9 +102,9 @@ public class VisionActivity extends AppCompatActivity {
             startCamera();
         }
 
-        // 6. Auto-trigger Gemini if opened via voice command
+        // 6. Auto-trigger Gemini if opened via voice/button
         if (getIntent().getBooleanExtra("TRIGGER_GEMINI", false)) {
-            new Handler().postDelayed(() -> {
+            new Handler(Looper.getMainLooper()).postDelayed(() -> {
                 onWhatAmILookingAtCommand();
             }, 2000);
         }
@@ -157,29 +153,32 @@ public class VisionActivity extends AppCompatActivity {
             TensorImage tensorImage = TensorImage.fromBitmap(bitmap);
             objectDetector.detect(tensorImage);
 
-            // CLEANUP: Deleted the runOnUiThread block that updated text views.
-            // The AI still "sees", but the user sees a clean screen.
-
             image.close();
         } catch (Exception e) {
             image.close();
         }
     }
 
+    // *** EDITED: Added Retry Logic Here ***
     public void onWhatAmILookingAtCommand() {
-        if (currentFrameBitmap == null || isGeminiProcessing) return;
+        if (isGeminiProcessing) return;
+
+        // CHECK: Is the camera frame ready?
+        if (currentFrameBitmap == null) {
+            Log.d("Vision", "Camera not ready yet, retrying in 500ms...");
+            // RETRY: Try again in 0.5 seconds instead of quitting
+            new Handler(Looper.getMainLooper()).postDelayed(this::onWhatAmILookingAtCommand, 500);
+            return;
+        }
 
         isGeminiProcessing = true;
         runOnUiThread(() -> Toast.makeText(this, "Gemini is thinking...", Toast.LENGTH_SHORT).show());
         textToSpeech.speak("Analyzing the entire scene...", TextToSpeech.QUEUE_FLUSH, null, null);
 
-        // High Class Vision Prompt
+        // Prompt
         Content content = new Content.Builder()
                 .addImage(currentFrameBitmap)
-                //.addText("You are a vision assistant for a blind person. Alert if you see a hazard. Describe exactly what is in front of me and list any obstacles. Keep it under 20 words. Remember you are the eyes of a blind person, tell them to look our for any hazards if they exist.")
-                .addText(
-                        "You are guiding a blind person. Immediately warn of hazards or obstacles ahead, Then briefly describe the scene. Keep it under 20 words, be nicely descriptive, you are the eyes of a blind person!"
-                )
+                .addText("You are guiding a blind person. Immediately warn of hazards or obstacles ahead, Then briefly describe the scene. Keep it under 20 words, be nicely descriptive, you are the eyes of a blind person!")
                 .build();
 
         ListenableFuture<GenerateContentResponse> response = geminiModel.generateContent(content);
@@ -192,7 +191,6 @@ public class VisionActivity extends AppCompatActivity {
                 runOnUiThread(() -> {
                     if (description != null && !description.isEmpty()) {
                         Log.d("GeminiTalk", "Gemini says: " + description);
-                        // Voice Feedback Only
                         textToSpeech.speak(description, TextToSpeech.QUEUE_FLUSH, null, "GeminiID");
                     } else {
                         textToSpeech.speak("I saw it, but I can't describe it.", TextToSpeech.QUEUE_FLUSH, null, null);

@@ -10,8 +10,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
@@ -36,7 +38,6 @@ import java.util.UUID;
 public class MainActivity extends AppCompatActivity {
 
     // *** EMERGENCY CONTACT NUMBER ***
-    // REPLACE THIS WITH YOUR OWN NUMBER FOR TESTING
     private static final String EMERGENCY_PHONE = "6374255206";
 
     private TextView statusText;
@@ -72,18 +73,25 @@ public class MainActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
-        // 1. Permissions (ADDED SEND_SMS)
+        // 1. STANDARD PERMISSIONS
         String[] permissions = {
                 Manifest.permission.RECORD_AUDIO,
                 Manifest.permission.CAMERA,
                 Manifest.permission.BLUETOOTH,
                 Manifest.permission.BLUETOOTH_CONNECT,
                 Manifest.permission.BLUETOOTH_SCAN,
-                Manifest.permission.SEND_SMS // <--- NEW PERMISSION
+                Manifest.permission.SEND_SMS
         };
         ActivityCompat.requestPermissions(this, permissions, 1);
 
-        // 2. UI Hookup
+        // 2. SPECIAL PERMISSION: DISPLAY OVER OTHER APPS (Required for Background Launch)
+        if (!Settings.canDrawOverlays(this)) {
+            Intent intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getPackageName()));
+            startActivityForResult(intent, 101);
+        }
+
+        // 3. UI Hookup
         statusText = findViewById(R.id.statusText);
         CardView cardVision = findViewById(R.id.cardVision);
         CardView cardNav = findViewById(R.id.cardNav);
@@ -96,7 +104,7 @@ public class MainActivity extends AppCompatActivity {
             connectToVisionStick();
         });
 
-        // 3. Setup Voice
+        // 4. Setup Voice
         textToSpeech = new TextToSpeech(this, status -> {
             if (status == TextToSpeech.SUCCESS) {
                 textToSpeech.setLanguage(Locale.US);
@@ -106,7 +114,7 @@ public class MainActivity extends AppCompatActivity {
 
         setupVoiceRecognition();
 
-        // 4. Buttons
+        // 5. Buttons
         cardVision.setOnClickListener(v -> openVisionMode());
         cardNav.setOnClickListener(v -> speak("Navigation active."));
 
@@ -189,25 +197,25 @@ public class MainActivity extends AppCompatActivity {
             try {
                 if (mmInStream.available() > 0) {
                     bytes = mmInStream.read(buffer);
-                    String readMessage = new String(buffer, 0, bytes).trim(); // Trim removes whitespace
+                    String readMessage = new String(buffer, 0, bytes).trim();
 
                     // --- COMMAND 1: VISION TRIGGER ---
                     if (readMessage.contains("SCAN")) {
                         runOnUiThread(() -> {
-                            speak("Trigger received.");
+                            speak("Opening Vision.");
                             triggerGeminiVision();
                         });
                         Thread.sleep(2000);
                     }
 
-                    // --- COMMAND 2: SOS TRIGGER (NEW) ---
+                    // --- COMMAND 2: SOS TRIGGER ---
                     if (readMessage.contains("SOS")) {
                         runOnUiThread(() -> {
                             statusText.setText("EMERGENCY ALERT!");
                             speak("Fall Detected. Sending Alert.");
                             sendSOS();
                         });
-                        Thread.sleep(5000); // Wait longer so we don't spam SMS
+                        Thread.sleep(5000);
                     }
                 }
             } catch (Exception e) {
@@ -217,7 +225,17 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    // --- NEW: SEND SMS FUNCTION ---
+    // --- CRITICAL FIX: FORCE BACKGROUND LAUNCH ---
+    private void triggerGeminiVision() {
+        Intent intent = new Intent(this, VisionActivity.class);
+        intent.putExtra("TRIGGER_GEMINI", true);
+
+        // THESE FLAGS ARE MANDATORY FOR BACKGROUND LAUNCH
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+
+        startActivity(intent);
+    }
+
     private void sendSOS() {
         if (ActivityCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED) {
             try {
@@ -227,7 +245,6 @@ public class MainActivity extends AppCompatActivity {
                 Toast.makeText(this, "SOS Sent!", Toast.LENGTH_LONG).show();
             } catch (Exception e) {
                 Toast.makeText(this, "SMS Failed", Toast.LENGTH_SHORT).show();
-                e.printStackTrace();
             }
         } else {
             speak("SMS Permission needed.");
@@ -243,15 +260,10 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    private void triggerGeminiVision() {
-        Intent intent = new Intent(this, VisionActivity.class);
-        intent.putExtra("TRIGGER_GEMINI", true);
-        startActivity(intent);
-    }
-
     private void openVisionMode() {
-        speak("Opening Vision.");
-        startActivity(new Intent(MainActivity.this, VisionActivity.class));
+        // Just open activity normally without auto-trigger flag
+        Intent intent = new Intent(this, VisionActivity.class);
+        startActivity(intent);
     }
 
     private void setupVoiceRecognition() {
