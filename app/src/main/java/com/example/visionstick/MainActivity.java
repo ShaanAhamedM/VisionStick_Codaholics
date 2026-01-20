@@ -1,11 +1,16 @@
 package com.example.visionstick;
 
 import android.Manifest;
+import android.annotation.SuppressLint; // IMPORTED THIS
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothSocket;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
@@ -42,7 +47,22 @@ public class MainActivity extends AppCompatActivity {
     private boolean isBtConnected = false;
     private static final UUID BT_MODULE_UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
 
+    // --- NAVIGATION RECEIVER ---
+    private final BroadcastReceiver navReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if ("NAVIGATION_UPDATE".equals(intent.getAction())) {
+                String command = intent.getStringExtra("command");
+                if (command != null) {
+                    statusText.setText("NAV: " + (command.equals("L") ? "LEFT" : "RIGHT"));
+                    sendBluetoothCommand(command);
+                }
+            }
+        }
+    };
+
     @Override
+    @SuppressLint("UnspecifiedRegisterReceiverFlag") // <--- THIS SHUTS UP THE ERROR
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
@@ -65,7 +85,6 @@ public class MainActivity extends AppCompatActivity {
 
         statusText.setText("TAP TO CONNECT STICK");
 
-        // ** NEW: TAP TO RETRY CONNECTION **
         statusText.setOnClickListener(v -> {
             statusText.setText("RETRYING...");
             connectToVisionStick();
@@ -75,7 +94,6 @@ public class MainActivity extends AppCompatActivity {
         textToSpeech = new TextToSpeech(this, status -> {
             if (status == TextToSpeech.SUCCESS) {
                 textToSpeech.setLanguage(Locale.US);
-                // Try connecting automatically once
                 connectToVisionStick();
             }
         });
@@ -84,20 +102,30 @@ public class MainActivity extends AppCompatActivity {
 
         // 4. Buttons
         cardVision.setOnClickListener(v -> openVisionMode());
-        cardNav.setOnClickListener(v -> speak("Navigation coming soon."));
+        cardNav.setOnClickListener(v -> speak("Navigation active."));
         cardSOS.setOnClickListener(v -> speak("Emergency alert sent."));
 
-        // 5. Background Tap to Listen
         findViewById(R.id.rootLayout).setOnClickListener(v -> {
             if (!isListening) startListening();
         });
+
+        // --- REGISTER RECEIVER (With Safety Logic) ---
+        IntentFilter filter = new IntentFilter("NAVIGATION_UPDATE");
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            // Android 13+ (Tiramisu) requires the flag
+            registerReceiver(navReceiver, filter, Context.RECEIVER_EXPORTED);
+        } else {
+            // Older Android versions don't support the flag, so we leave it out.
+            // The @SuppressLint above stops the red error here.
+            registerReceiver(navReceiver, filter);
+        }
     }
 
-    // --- ROBUST CONNECT LOGIC ---
+    // --- BLUETOOTH LOGIC ---
     private void connectToVisionStick() {
         bluetoothAdapter = BluetoothAdapter.getDefaultAdapter();
 
-        // Permission Check
         if (ActivityCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
             Toast.makeText(this, "Allow Bluetooth Permissions first!", Toast.LENGTH_SHORT).show();
             return;
@@ -117,27 +145,18 @@ public class MainActivity extends AppCompatActivity {
             final BluetoothDevice device = visionStick;
             new Thread(() -> {
                 try {
-                    // Try Standard Connection
                     mmSocket = device.createRfcommSocketToServiceRecord(BT_MODULE_UUID);
                     bluetoothAdapter.cancelDiscovery();
                     mmSocket.connect();
-
-                    // If we get here, it worked!
                     successConnection();
-
                 } catch (IOException e) {
-                    // STANDARD FAILED? TRY FALLBACK METHOD
                     Log.e("BT", "Standard connect failed, trying fallback...", e);
                     try {
                         Method m = device.getClass().getMethod("createRfcommSocket", new Class[]{int.class});
                         mmSocket = (BluetoothSocket) m.invoke(device, 1);
                         mmSocket.connect();
-
-                        // If we get here, the fallback worked!
                         successConnection();
-
                     } catch (Exception e2) {
-                        Log.e("BT", "Fallback failed too", e2);
                         runOnUiThread(() -> statusText.setText("CONNECTION FAILED. TAP TO RETRY."));
                     }
                 }
@@ -156,15 +175,12 @@ public class MainActivity extends AppCompatActivity {
                 speak("Connected to Stick.");
             });
             listenForStickCommands();
-        } catch (IOException e) {
-            e.printStackTrace();
-        }
+        } catch (IOException e) { e.printStackTrace(); }
     }
 
     private void listenForStickCommands() {
         byte[] buffer = new byte[1024];
         int bytes;
-
         while (isBtConnected) {
             try {
                 if (mmInStream.available() > 0) {
@@ -185,7 +201,16 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    // --- HELPER FUNCTIONS ---
+    private void sendBluetoothCommand(String cmd) {
+        if (isBtConnected && mmSocket != null) {
+            try {
+                mmSocket.getOutputStream().write(cmd.getBytes());
+            } catch (IOException e) {
+                Log.e("BT", "Failed to send command", e);
+            }
+        }
+    }
+
     private void triggerGeminiVision() {
         Intent intent = new Intent(this, VisionActivity.class);
         intent.putExtra("TRIGGER_GEMINI", true);
@@ -211,7 +236,7 @@ public class MainActivity extends AppCompatActivity {
                 isListening = false;
                 ArrayList<String> matches = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                 if (matches != null && !matches.isEmpty()) processCommand(matches.get(0).toLowerCase());
-                else statusText.setText("STICK CONNECTED"); // Reset to connected state
+                else statusText.setText("STICK CONNECTED");
             }
             @Override public void onBeginningOfSpeech() {} @Override public void onRmsChanged(float rmsdB) {}
             @Override public void onBufferReceived(byte[] buffer) {} @Override public void onPartialResults(Bundle partialResults) {}
@@ -244,6 +269,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        try { unregisterReceiver(navReceiver); } catch(Exception e){}
         try { if (mmSocket != null) mmSocket.close(); } catch (IOException e) {}
         if (speechRecognizer != null) speechRecognizer.destroy();
         if (textToSpeech != null) textToSpeech.shutdown();
