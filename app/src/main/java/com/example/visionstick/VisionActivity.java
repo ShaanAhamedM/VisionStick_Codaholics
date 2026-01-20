@@ -60,7 +60,7 @@ public class VisionActivity extends AppCompatActivity {
 
     private static final int CAMERA_REQUEST_CODE = 10;
     // Your API Key
-    private final String GEMINI_API_KEY = "API KEY";
+    private final String GEMINI_API_KEY = "AIzaSyBELEME14G_RRR8WK64t-RXliTk5sx62JA";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -176,7 +176,10 @@ public class VisionActivity extends AppCompatActivity {
         // High Class Vision Prompt
         Content content = new Content.Builder()
                 .addImage(currentFrameBitmap)
-                .addText("You are a vision assistant for a blind person. Alert if you see a hazard. Describe exactly what is in front of me and list any obstacles. Keep it under 20 words. Remember you are the eyes of a blind person, tell them to look our for any hazards if they exist.")
+                //.addText("You are a vision assistant for a blind person. Alert if you see a hazard. Describe exactly what is in front of me and list any obstacles. Keep it under 20 words. Remember you are the eyes of a blind person, tell them to look our for any hazards if they exist.")
+                .addText(
+                        "You are guiding a blind person. Immediately warn of hazards or obstacles ahead, Then briefly describe the scene. Keep it under 20 words, be nicely descriptive, you are the eyes of a blind person!"
+                )
                 .build();
 
         ListenableFuture<GenerateContentResponse> response = geminiModel.generateContent(content);
