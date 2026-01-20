@@ -1,6 +1,9 @@
 package com.example.visionstick;
 
 import android.Manifest;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothSocket;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
@@ -8,17 +11,21 @@ import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import android.speech.tts.TextToSpeech;
+import android.util.Log;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.cardview.widget.CardView;
 import androidx.core.app.ActivityCompat;
-import androidx.core.content.ContextCompat;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Locale;
+import java.util.Set;
+import java.util.UUID;
 
 public class MainActivity extends AppCompatActivity {
 
@@ -26,21 +33,29 @@ public class MainActivity extends AppCompatActivity {
     private TextToSpeech textToSpeech;
     private SpeechRecognizer speechRecognizer;
     private Intent speechIntent;
-    private boolean isListening = false; // Flag to prevent double taps
+    private boolean isListening = false;
+
+    // --- BLUETOOTH VARS ---
+    private BluetoothAdapter bluetoothAdapter;
+    private BluetoothSocket mmSocket;
+    private InputStream mmInStream;
+    private boolean isBtConnected = false;
+    private static final UUID BT_MODULE_UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
-        // 1. Critical Permissions
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ||
-                ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            ActivityCompat.requestPermissions(this, new String[]{
-                    Manifest.permission.RECORD_AUDIO,
-                    Manifest.permission.CAMERA
-            }, 1);
-        }
+        // 1. Permissions
+        String[] permissions = {
+                Manifest.permission.RECORD_AUDIO,
+                Manifest.permission.CAMERA,
+                Manifest.permission.BLUETOOTH,
+                Manifest.permission.BLUETOOTH_CONNECT,
+                Manifest.permission.BLUETOOTH_SCAN
+        };
+        ActivityCompat.requestPermissions(this, permissions, 1);
 
         // 2. UI Hookup
         statusText = findViewById(R.id.statusText);
@@ -48,74 +63,133 @@ public class MainActivity extends AppCompatActivity {
         CardView cardNav = findViewById(R.id.cardNav);
         CardView cardSOS = findViewById(R.id.cardSOS);
 
-        // Update UI to show instructions
-        statusText.setText("TAP SCREEN TO SPEAK");
+        statusText.setText("TAP TO CONNECT STICK");
 
-        // 3. Setup Voice Feedback
+        // ** NEW: TAP TO RETRY CONNECTION **
+        statusText.setOnClickListener(v -> {
+            statusText.setText("RETRYING...");
+            connectToVisionStick();
+        });
+
+        // 3. Setup Voice
         textToSpeech = new TextToSpeech(this, status -> {
             if (status == TextToSpeech.SUCCESS) {
                 textToSpeech.setLanguage(Locale.US);
-                // We removed the automatic restart logic here
+                // Try connecting automatically once
+                connectToVisionStick();
             }
         });
 
-        // 4. Setup Ear (Single Shot Recognition)
-        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
-        speechIntent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-        speechIntent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-        speechIntent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault());
+        setupVoiceRecognition();
 
-        speechRecognizer.setRecognitionListener(new RecognitionListener() {
-            @Override public void onReadyForSpeech(Bundle params) {
-                statusText.setText("LISTENING...");
-                isListening = true;
-            }
-            @Override public void onEndOfSpeech() {
-                statusText.setText("PROCESSING...");
-                isListening = false;
-            }
-            @Override public void onError(int error) {
-                statusText.setText("TAP SCREEN TO SPEAK");
-                isListening = false;
-                // Do NOT restart listening automatically
-            }
-            @Override public void onResults(Bundle results) {
-                isListening = false;
-                ArrayList<String> matches = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                if (matches != null && !matches.isEmpty()) {
-                    processCommand(matches.get(0).toLowerCase());
-                } else {
-                    statusText.setText("TAP SCREEN TO SPEAK");
-                }
-            }
-            @Override public void onBeginningOfSpeech() {}
-            @Override public void onRmsChanged(float rmsdB) {}
-            @Override public void onBufferReceived(byte[] buffer) {}
-            @Override public void onPartialResults(Bundle partialResults) {}
-            @Override public void onEvent(int eventType, Bundle params) {}
-        });
-
-        // 5. Button Logic
+        // 4. Buttons
         cardVision.setOnClickListener(v -> openVisionMode());
         cardNav.setOnClickListener(v -> speak("Navigation coming soon."));
         cardSOS.setOnClickListener(v -> speak("Emergency alert sent."));
 
-        // 6. TAP TO SPEAK (This simulates your future Physical Stick Button)
+        // 5. Background Tap to Listen
         findViewById(R.id.rootLayout).setOnClickListener(v -> {
-            if (!isListening) {
-                startListening();
-            }
+            if (!isListening) startListening();
         });
     }
 
-    private void startListening() {
-        if (speechRecognizer != null) {
-            // Stop any TTS to clear the air for listening
-            if (textToSpeech != null && textToSpeech.isSpeaking()) {
-                textToSpeech.stop();
-            }
-            speechRecognizer.startListening(speechIntent);
+    // --- ROBUST CONNECT LOGIC ---
+    private void connectToVisionStick() {
+        bluetoothAdapter = BluetoothAdapter.getDefaultAdapter();
+
+        // Permission Check
+        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+            Toast.makeText(this, "Allow Bluetooth Permissions first!", Toast.LENGTH_SHORT).show();
+            return;
         }
+
+        Set<BluetoothDevice> pairedDevices = bluetoothAdapter.getBondedDevices();
+        BluetoothDevice visionStick = null;
+
+        for (BluetoothDevice device : pairedDevices) {
+            if (device.getName().equals("VisionStick")) {
+                visionStick = device;
+                break;
+            }
+        }
+
+        if (visionStick != null) {
+            final BluetoothDevice device = visionStick;
+            new Thread(() -> {
+                try {
+                    // Try Standard Connection
+                    mmSocket = device.createRfcommSocketToServiceRecord(BT_MODULE_UUID);
+                    bluetoothAdapter.cancelDiscovery();
+                    mmSocket.connect();
+
+                    // If we get here, it worked!
+                    successConnection();
+
+                } catch (IOException e) {
+                    // STANDARD FAILED? TRY FALLBACK METHOD
+                    Log.e("BT", "Standard connect failed, trying fallback...", e);
+                    try {
+                        Method m = device.getClass().getMethod("createRfcommSocket", new Class[]{int.class});
+                        mmSocket = (BluetoothSocket) m.invoke(device, 1);
+                        mmSocket.connect();
+
+                        // If we get here, the fallback worked!
+                        successConnection();
+
+                    } catch (Exception e2) {
+                        Log.e("BT", "Fallback failed too", e2);
+                        runOnUiThread(() -> statusText.setText("CONNECTION FAILED. TAP TO RETRY."));
+                    }
+                }
+            }).start();
+        } else {
+            runOnUiThread(() -> statusText.setText("STICK NOT PAIRED"));
+        }
+    }
+
+    private void successConnection() {
+        try {
+            mmInStream = mmSocket.getInputStream();
+            isBtConnected = true;
+            runOnUiThread(() -> {
+                statusText.setText("STICK CONNECTED");
+                speak("Connected to Stick.");
+            });
+            listenForStickCommands();
+        } catch (IOException e) {
+            e.printStackTrace();
+        }
+    }
+
+    private void listenForStickCommands() {
+        byte[] buffer = new byte[1024];
+        int bytes;
+
+        while (isBtConnected) {
+            try {
+                if (mmInStream.available() > 0) {
+                    bytes = mmInStream.read(buffer);
+                    String readMessage = new String(buffer, 0, bytes);
+                    if (readMessage.contains("SCAN")) {
+                        runOnUiThread(() -> {
+                            speak("Trigger received.");
+                            triggerGeminiVision();
+                        });
+                        Thread.sleep(2000);
+                    }
+                }
+            } catch (Exception e) {
+                isBtConnected = false;
+                break;
+            }
+        }
+    }
+
+    // --- HELPER FUNCTIONS ---
+    private void triggerGeminiVision() {
+        Intent intent = new Intent(this, VisionActivity.class);
+        intent.putExtra("TRIGGER_GEMINI", true);
+        startActivity(intent);
     }
 
     private void openVisionMode() {
@@ -123,35 +197,54 @@ public class MainActivity extends AppCompatActivity {
         startActivity(new Intent(MainActivity.this, VisionActivity.class));
     }
 
+    private void setupVoiceRecognition() {
+        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
+        speechIntent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        speechIntent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        speechIntent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault());
+
+        speechRecognizer.setRecognitionListener(new RecognitionListener() {
+            @Override public void onReadyForSpeech(Bundle params) { statusText.setText("LISTENING..."); isListening = true; }
+            @Override public void onEndOfSpeech() { statusText.setText("PROCESSING..."); isListening = false; }
+            @Override public void onError(int error) { statusText.setText("TAP TO SPEAK"); isListening = false; }
+            @Override public void onResults(Bundle results) {
+                isListening = false;
+                ArrayList<String> matches = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                if (matches != null && !matches.isEmpty()) processCommand(matches.get(0).toLowerCase());
+                else statusText.setText("STICK CONNECTED"); // Reset to connected state
+            }
+            @Override public void onBeginningOfSpeech() {} @Override public void onRmsChanged(float rmsdB) {}
+            @Override public void onBufferReceived(byte[] buffer) {} @Override public void onPartialResults(Bundle partialResults) {}
+            @Override public void onEvent(int eventType, Bundle params) {}
+        });
+    }
+
+    private void startListening() {
+        if (speechRecognizer != null) {
+            if (textToSpeech != null) textToSpeech.stop();
+            speechRecognizer.startListening(speechIntent);
+        }
+    }
+
     private void processCommand(String command) {
         statusText.setText("CMD: " + command.toUpperCase());
-
-        // TRIGGER: "What am I looking at"
-        if (command.contains("what") || command.contains("describe") || command.contains("scan") || command.contains("looking")) {
-            speak("Scanning...");
-            Intent intent = new Intent(this, VisionActivity.class);
-            intent.putExtra("TRIGGER_GEMINI", true);
-            startActivity(intent);
-        }
-        else if (command.contains("vision")) {
+        if (command.contains("what") || command.contains("describe")) {
+            triggerGeminiVision();
+        } else if (command.contains("vision")) {
             openVisionMode();
-        }
-        else if (command.contains("help") || command.contains("sos")) {
-            speak("Alerting emergency services.");
-        }
-        else {
+        } else {
             speak("Unknown command.");
-            statusText.setText("TAP SCREEN TO SPEAK");
         }
     }
 
     private void speak(String text) {
-        textToSpeech.speak(text, TextToSpeech.QUEUE_FLUSH, null, null);
+        if (textToSpeech != null) textToSpeech.speak(text, TextToSpeech.QUEUE_FLUSH, null, null);
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        try { if (mmSocket != null) mmSocket.close(); } catch (IOException e) {}
         if (speechRecognizer != null) speechRecognizer.destroy();
         if (textToSpeech != null) textToSpeech.shutdown();
     }
