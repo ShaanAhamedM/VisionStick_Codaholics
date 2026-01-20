@@ -1,7 +1,7 @@
 package com.example.visionstick;
 
 import android.Manifest;
-import android.annotation.SuppressLint; // IMPORTED THIS
+import android.annotation.SuppressLint;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothSocket;
@@ -16,6 +16,7 @@ import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import android.speech.tts.TextToSpeech;
+import android.telephony.SmsManager;
 import android.util.Log;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -33,6 +34,10 @@ import java.util.Set;
 import java.util.UUID;
 
 public class MainActivity extends AppCompatActivity {
+
+    // *** EMERGENCY CONTACT NUMBER ***
+    // REPLACE THIS WITH YOUR OWN NUMBER FOR TESTING
+    private static final String EMERGENCY_PHONE = "6374255206";
 
     private TextView statusText;
     private TextToSpeech textToSpeech;
@@ -62,18 +67,19 @@ public class MainActivity extends AppCompatActivity {
     };
 
     @Override
-    @SuppressLint("UnspecifiedRegisterReceiverFlag") // <--- THIS SHUTS UP THE ERROR
+    @SuppressLint("UnspecifiedRegisterReceiverFlag")
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
-        // 1. Permissions
+        // 1. Permissions (ADDED SEND_SMS)
         String[] permissions = {
                 Manifest.permission.RECORD_AUDIO,
                 Manifest.permission.CAMERA,
                 Manifest.permission.BLUETOOTH,
                 Manifest.permission.BLUETOOTH_CONNECT,
-                Manifest.permission.BLUETOOTH_SCAN
+                Manifest.permission.BLUETOOTH_SCAN,
+                Manifest.permission.SEND_SMS // <--- NEW PERMISSION
         };
         ActivityCompat.requestPermissions(this, permissions, 1);
 
@@ -103,21 +109,22 @@ public class MainActivity extends AppCompatActivity {
         // 4. Buttons
         cardVision.setOnClickListener(v -> openVisionMode());
         cardNav.setOnClickListener(v -> speak("Navigation active."));
-        cardSOS.setOnClickListener(v -> speak("Emergency alert sent."));
+
+        // Manual SOS Button
+        cardSOS.setOnClickListener(v -> {
+            speak("Sending Emergency Alert.");
+            sendSOS();
+        });
 
         findViewById(R.id.rootLayout).setOnClickListener(v -> {
             if (!isListening) startListening();
         });
 
-        // --- REGISTER RECEIVER (With Safety Logic) ---
+        // --- REGISTER RECEIVER ---
         IntentFilter filter = new IntentFilter("NAVIGATION_UPDATE");
-
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            // Android 13+ (Tiramisu) requires the flag
             registerReceiver(navReceiver, filter, Context.RECEIVER_EXPORTED);
         } else {
-            // Older Android versions don't support the flag, so we leave it out.
-            // The @SuppressLint above stops the red error here.
             registerReceiver(navReceiver, filter);
         }
     }
@@ -125,9 +132,7 @@ public class MainActivity extends AppCompatActivity {
     // --- BLUETOOTH LOGIC ---
     private void connectToVisionStick() {
         bluetoothAdapter = BluetoothAdapter.getDefaultAdapter();
-
         if (ActivityCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
-            Toast.makeText(this, "Allow Bluetooth Permissions first!", Toast.LENGTH_SHORT).show();
             return;
         }
 
@@ -150,14 +155,13 @@ public class MainActivity extends AppCompatActivity {
                     mmSocket.connect();
                     successConnection();
                 } catch (IOException e) {
-                    Log.e("BT", "Standard connect failed, trying fallback...", e);
                     try {
                         Method m = device.getClass().getMethod("createRfcommSocket", new Class[]{int.class});
                         mmSocket = (BluetoothSocket) m.invoke(device, 1);
                         mmSocket.connect();
                         successConnection();
                     } catch (Exception e2) {
-                        runOnUiThread(() -> statusText.setText("CONNECTION FAILED. TAP TO RETRY."));
+                        runOnUiThread(() -> statusText.setText("CONNECTION FAILED"));
                     }
                 }
             }).start();
@@ -185,13 +189,25 @@ public class MainActivity extends AppCompatActivity {
             try {
                 if (mmInStream.available() > 0) {
                     bytes = mmInStream.read(buffer);
-                    String readMessage = new String(buffer, 0, bytes);
+                    String readMessage = new String(buffer, 0, bytes).trim(); // Trim removes whitespace
+
+                    // --- COMMAND 1: VISION TRIGGER ---
                     if (readMessage.contains("SCAN")) {
                         runOnUiThread(() -> {
                             speak("Trigger received.");
                             triggerGeminiVision();
                         });
                         Thread.sleep(2000);
+                    }
+
+                    // --- COMMAND 2: SOS TRIGGER (NEW) ---
+                    if (readMessage.contains("SOS")) {
+                        runOnUiThread(() -> {
+                            statusText.setText("EMERGENCY ALERT!");
+                            speak("Fall Detected. Sending Alert.");
+                            sendSOS();
+                        });
+                        Thread.sleep(5000); // Wait longer so we don't spam SMS
                     }
                 }
             } catch (Exception e) {
@@ -201,13 +217,29 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    // --- NEW: SEND SMS FUNCTION ---
+    private void sendSOS() {
+        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED) {
+            try {
+                SmsManager smsManager = SmsManager.getDefault();
+                String message = "EMERGENCY: User has fallen and needs help. Location unavailable (Demo).";
+                smsManager.sendTextMessage(EMERGENCY_PHONE, null, message, null, null);
+                Toast.makeText(this, "SOS Sent!", Toast.LENGTH_LONG).show();
+            } catch (Exception e) {
+                Toast.makeText(this, "SMS Failed", Toast.LENGTH_SHORT).show();
+                e.printStackTrace();
+            }
+        } else {
+            speak("SMS Permission needed.");
+            ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.SEND_SMS}, 1);
+        }
+    }
+
     private void sendBluetoothCommand(String cmd) {
         if (isBtConnected && mmSocket != null) {
             try {
                 mmSocket.getOutputStream().write(cmd.getBytes());
-            } catch (IOException e) {
-                Log.e("BT", "Failed to send command", e);
-            }
+            } catch (IOException e) { }
         }
     }
 
@@ -227,7 +259,6 @@ public class MainActivity extends AppCompatActivity {
         speechIntent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         speechIntent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
         speechIntent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault());
-
         speechRecognizer.setRecognitionListener(new RecognitionListener() {
             @Override public void onReadyForSpeech(Bundle params) { statusText.setText("LISTENING..."); isListening = true; }
             @Override public void onEndOfSpeech() { statusText.setText("PROCESSING..."); isListening = false; }
