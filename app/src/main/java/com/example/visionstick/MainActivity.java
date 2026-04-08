@@ -37,7 +37,6 @@ import java.util.UUID;
 
 public class MainActivity extends AppCompatActivity {
 
-    // *** EMERGENCY CONTACT NUMBER ***
     private static final String EMERGENCY_PHONE = "6374255206";
 
     private TextView statusText;
@@ -46,14 +45,12 @@ public class MainActivity extends AppCompatActivity {
     private Intent speechIntent;
     private boolean isListening = false;
 
-    // --- BLUETOOTH VARS ---
     private BluetoothAdapter bluetoothAdapter;
     private BluetoothSocket mmSocket;
     private InputStream mmInStream;
     private boolean isBtConnected = false;
     private static final UUID BT_MODULE_UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
 
-    // --- NAVIGATION RECEIVER ---
     private final BroadcastReceiver navReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
@@ -73,7 +70,7 @@ public class MainActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
-        // 1. STANDARD PERMISSIONS
+        // Standard Permissions:
         String[] permissions = {
                 Manifest.permission.RECORD_AUDIO,
                 Manifest.permission.CAMERA,
@@ -84,14 +81,14 @@ public class MainActivity extends AppCompatActivity {
         };
         ActivityCompat.requestPermissions(this, permissions, 1);
 
-        // 2. SPECIAL PERMISSION: DISPLAY OVER OTHER APPS (Required for Background Launch)
+        // To display over other apps:
         if (!Settings.canDrawOverlays(this)) {
             Intent intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                     Uri.parse("package:" + getPackageName()));
             startActivityForResult(intent, 101);
         }
 
-        // 3. UI Hookup
+        // UI:
         statusText = findViewById(R.id.statusText);
         CardView cardVision = findViewById(R.id.cardVision);
         CardView cardNav = findViewById(R.id.cardNav);
@@ -104,7 +101,7 @@ public class MainActivity extends AppCompatActivity {
             connectToVisionStick();
         });
 
-        // 4. Setup Voice
+        // Voice:
         textToSpeech = new TextToSpeech(this, status -> {
             if (status == TextToSpeech.SUCCESS) {
                 textToSpeech.setLanguage(Locale.US);
@@ -114,7 +111,7 @@ public class MainActivity extends AppCompatActivity {
 
         setupVoiceRecognition();
 
-        // 5. Buttons
+        // buttonss:
         cardVision.setOnClickListener(v -> openVisionMode());
         cardNav.setOnClickListener(v -> speak("Navigation active."));
 
@@ -127,8 +124,6 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.rootLayout).setOnClickListener(v -> {
             if (!isListening) startListening();
         });
-
-        // --- REGISTER RECEIVER ---
         IntentFilter filter = new IntentFilter("NAVIGATION_UPDATE");
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(navReceiver, filter, Context.RECEIVER_EXPORTED);
@@ -199,7 +194,7 @@ public class MainActivity extends AppCompatActivity {
                     bytes = mmInStream.read(buffer);
                     String readMessage = new String(buffer, 0, bytes).trim();
 
-                    // --- COMMAND 1: VISION TRIGGER ---
+                    // VISION TRIGGER:
                     if (readMessage.contains("SCAN")) {
                         runOnUiThread(() -> {
                             speak("Opening Vision.");
@@ -208,7 +203,7 @@ public class MainActivity extends AppCompatActivity {
                         Thread.sleep(2000);
                     }
 
-                    // --- COMMAND 2: SOS TRIGGER ---
+                    // SOS TRIGGER:
                     if (readMessage.contains("SOS")) {
                         runOnUiThread(() -> {
                             statusText.setText("EMERGENCY ALERT!");
@@ -225,12 +220,11 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    // --- CRITICAL FIX: FORCE BACKGROUND LAUNCH ---
+    // Forcing Background Launch:
     private void triggerGeminiVision() {
         Intent intent = new Intent(this, VisionActivity.class);
         intent.putExtra("TRIGGER_GEMINI", true);
 
-        // THESE FLAGS ARE MANDATORY FOR BACKGROUND LAUNCH
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
 
         startActivity(intent);

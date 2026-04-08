@@ -46,43 +46,42 @@ public class VisionActivity extends AppCompatActivity {
     private PreviewView viewFinder;
     private ImageButton btnBack;
 
-    // AI Engines
+    // AI Engines:
     private ObjectDetector objectDetector;
     private GenerativeModelFutures geminiModel;
 
-    // State Management
+    // State Management:
     private TextToSpeech textToSpeech;
     private Bitmap currentFrameBitmap;
     private boolean isGeminiProcessing = false;
     private ExecutorService cameraExecutor;
 
     private static final int CAMERA_REQUEST_CODE = 10;
-    // Your API Key
-    private final String GEMINI_API_KEY = "API KEY";
+    private final String GEMINI_API_KEY = "ENTER API KEY";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_vision);
 
-        // 1. UI Links
+        // UI Links
         viewFinder = findViewById(R.id.viewFinder);
         btnBack = findViewById(R.id.btnBack);
         btnBack.setOnClickListener(v -> finish());
 
-        // 2. Initialize Gemini
+        // Gemini Initialization
         String SAFE_KEY = GEMINI_API_KEY.trim();
         GenerativeModel gm = new GenerativeModel("gemini-2.0-flash", SAFE_KEY);
         geminiModel = GenerativeModelFutures.from(gm);
 
-        // 3. Setup Voice
+        // Voice
         textToSpeech = new TextToSpeech(this, status -> {
             if (status == TextToSpeech.SUCCESS) {
                 textToSpeech.setLanguage(Locale.US);
             }
         });
 
-        // 4. Load TFLite Model
+        // Load TFLite Model
         try {
             ObjectDetector.ObjectDetectorOptions options = ObjectDetector.ObjectDetectorOptions.builder()
                     .setMaxResults(1)
@@ -95,14 +94,14 @@ public class VisionActivity extends AppCompatActivity {
 
         cameraExecutor = Executors.newSingleThreadExecutor();
 
-        // 5. Check Permissions
+        // Check Permissions
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.CAMERA}, CAMERA_REQUEST_CODE);
         } else {
             startCamera();
         }
 
-        // 6. Auto-trigger Gemini if opened via voice/button
+        // Auto-trigger Gemini if opened via voice/button
         if (getIntent().getBooleanExtra("TRIGGER_GEMINI", false)) {
             new Handler(Looper.getMainLooper()).postDelayed(() -> {
                 onWhatAmILookingAtCommand();
@@ -159,11 +158,11 @@ public class VisionActivity extends AppCompatActivity {
         }
     }
 
-    // *** EDITED: Added Retry Logic Here ***
+    //Added Retry Logic Here
     public void onWhatAmILookingAtCommand() {
         if (isGeminiProcessing) return;
 
-        // CHECK: Is the camera frame ready?
+        // check to see if cameraFrame is ready:
         if (currentFrameBitmap == null) {
             Log.d("Vision", "Camera not ready yet, retrying in 500ms...");
             // RETRY: Try again in 0.5 seconds instead of quitting
