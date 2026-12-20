@@ -1,60 +1,75 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
 }
 
+// Secrets and per-device settings live in local.properties (git-ignored), never in source.
+val localProps = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
+}
+
+fun localProp(key: String, default: String = ""): String =
+    (localProps.getProperty(key) ?: default).trim().replace("\\", "\\\\").replace("\"", "\\\"")
+
 android {
-    namespace = "com.example.visionstick"
+    namespace = "com.codaholics.visionstick"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.example.visionstick"
+        applicationId = "com.codaholics.visionstick"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        buildConfigField("String", "GEMINI_API_KEY", "\"${localProp("GEMINI_API_KEY")}\"")
+        buildConfigField("String", "GEMINI_MODEL", "\"${localProp("GEMINI_MODEL", "gemini-flash-latest")}\"")
+        buildConfigField("String", "EMERGENCY_PHONE", "\"${localProp("EMERGENCY_PHONE")}\"")
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
     }
+
+    androidResources {
+        // Keep the TFLite model uncompressed so it can be memory-mapped.
+        noCompress += "tflite"
+    }
 }
 
 dependencies {
 
-    // --- CORE ANDROID ---
+    // --- Core Android ---
     implementation(libs.appcompat)
     implementation(libs.material)
     implementation(libs.activity)
     implementation(libs.constraintlayout)
 
-    // --- CAMERA "EYES" (CameraX) ---
-    val cameraxVersion = "1.4.1"
-    implementation("androidx.camera:camera-core:$cameraxVersion")
-    implementation("androidx.camera:camera-camera2:$cameraxVersion")
-    implementation("androidx.camera:camera-lifecycle:$cameraxVersion")
-    implementation("androidx.camera:camera-view:$cameraxVersion")
+    // --- Camera (CameraX) ---
+    implementation(libs.camera.core)
+    implementation(libs.camera.camera2)
+    implementation(libs.camera.lifecycle)
+    implementation(libs.camera.view)
 
-    // --- TENSORFLOW LITE ---
-    implementation("org.tensorflow:tensorflow-lite-task-vision:0.4.4")
-    implementation("org.tensorflow:tensorflow-lite-support:0.4.4")
+    // --- On-device obstacle detection (TensorFlow Lite) ---
+    implementation(libs.tflite.task.vision)
+    implementation(libs.tflite.support)
 
-    // --- GEMINI (Google AI SDK – non-Vertex, no billing) ---
-    implementation("com.google.ai.client.generativeai:generativeai:0.9.0")
-    implementation("com.google.guava:guava:33.3.0-android")
+    // --- Scene description (Gemini) ---
+    implementation(libs.generativeai)
+    implementation(libs.guava)
 
-    // --- KTOR NETWORKING (Gemini compatible) ---
-    val ktorVersion = "2.3.12"
-    implementation("io.ktor:ktor-client-core:$ktorVersion")
-    implementation("io.ktor:ktor-client-okhttp:$ktorVersion")
-    implementation("io.ktor:ktor-client-plugins:$ktorVersion")
-
-    // Unit testing (REQUIRED)
-    testImplementation("junit:junit:4.13.2")
-
-    // Android instrumented tests (REQUIRED)
-    androidTestImplementation("androidx.test.ext:junit:1.1.5")
-    androidTestImplementation("androidx.test.espresso:espresso-core:3.5.1")
+    // --- Tests ---
+    testImplementation(libs.junit)
+    androidTestImplementation(libs.ext.junit)
+    androidTestImplementation(libs.espresso.core)
 }

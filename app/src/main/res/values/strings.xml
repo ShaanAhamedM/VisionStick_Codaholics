@@ -1,3 +1,12 @@
 <resources>
     <string name="app_name">VisionStick</string>
+    <string name="system_status">SYSTEM STATUS</string>
+    <string name="status_ready">READY</string>
+    <string name="connect_stick">Connect to stick</string>
+    <string name="title_vision_stick">VISION STICK</string>
+    <string name="ai_vision">AI VISION</string>
+    <string name="navigate">NAVIGATE</string>
+    <string name="emergency_sos">EMERGENCY SOS</string>
+    <string name="close_camera">Close camera</string>
+    <string name="camera_describe_hint">Camera view. Tap to describe the scene.</string>
 </resources>

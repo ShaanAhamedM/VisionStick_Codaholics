@@ -1,3 +1,16 @@
+/*
+ * VisionStick: ESP32 cane firmware
+ *
+ * - 3x HC-SR04 ultrasonic sensors (top / middle / bottom) drive a local obstacle alarm.
+ * - MPU6050 detects a fall. The alarm beeps for 10 s; a 3 s button hold cancels it, otherwise "SOS" is sent.
+ * - A short button press sends "SCAN" so the phone describes the scene.
+ * - The phone sends 'L' / 'R' for upcoming turns, which pulse the left / right indicator.
+ *
+ * Link: Bluetooth Classic SPP, device name "VisionStick".
+ * Libraries: ESP32 Arduino core, Adafruit MPU6050, Adafruit Unified Sensor.
+ * Wiring: see README.md.
+ */
+
 #include "BluetoothSerial.h"
 #include <Wire.h>
 #include <Adafruit_MPU6050.h>
@@ -26,6 +39,10 @@
 
 // --- SETTINGS ---
 #define DANGER_DIST 10 // Distance in cm to trigger alarm
+#define NAV_PULSE_MS 1000         // How long a turn indicator stays on
+#define FALL_CONFIRM_MS 1500      // Cane must stay flat this long before it counts as a fall
+#define UPRIGHT_CANCEL_MS 1000    // Cane must stay upright this long to auto-cancel a fall
+#define SOS_COUNTDOWN_MS 10000    // Time the user has to cancel before SOS is sent
 
 // Objects
 BluetoothSerial SerialBT;
@@ -36,6 +53,9 @@ bool mpuActive = false;
 bool inFallMode = false;
 unsigned long fallStartTime = 0;
 bool sosSent = false;
+unsigned long navOffAt = 0;       // 0 = no indicator active
+unsigned long flatSince = 0;      // 0 = cane not lying flat
+unsigned long uprightSince = 0;   // 0 = cane not upright (during fall mode)
 
 void setup() {
   Serial.begin(115200);
@@ -124,14 +144,19 @@ void loop() {
   }
 
   // 4. NAVIGATION SYSTEM
-  if (SerialBT.available()) {
+  // Non-blocking: the sensors and the fall timer keep running while an indicator is on.
+  while (SerialBT.available()) {
     char cmd = SerialBT.read();
-    if (cmd == 'L') {
-      digitalWrite(LEFT_NAV, HIGH); delay(1000); digitalWrite(LEFT_NAV, LOW);
+    if (cmd == 'L' || cmd == 'R') {
+      digitalWrite(LEFT_NAV, cmd == 'L' ? HIGH : LOW);
+      digitalWrite(RIGHT_NAV, cmd == 'R' ? HIGH : LOW);
+      navOffAt = millis() + NAV_PULSE_MS;
     }
-    else if (cmd == 'R') {
-      digitalWrite(RIGHT_NAV, HIGH); delay(1000); digitalWrite(RIGHT_NAV, LOW);
-    }
+  }
+  if (navOffAt != 0 && (long)(millis() - navOffAt) >= 0) {
+    digitalWrite(LEFT_NAV, LOW);
+    digitalWrite(RIGHT_NAV, LOW);
+    navOffAt = 0;
   }
 
   // 5. FALL DETECTION SYSTEM
@@ -139,35 +164,49 @@ void loop() {
     sensors_event_t a, g, temp;
     mpu.getEvent(&a, &g, &temp);
 
-    if (!inFallMode) {
-      // CHECK FOR FALL
-      bool isFlat = abs(a.acceleration.y) < 4.0; 
-      bool impact = (abs(a.acceleration.x) > 15 || abs(a.acceleration.z) > 15);
+    unsigned long now = millis();
+    bool isFlat = abs(a.acceleration.y) < 4.0;   // cane lying down instead of upright
+    bool impact = (abs(a.acceleration.x) > 15 || abs(a.acceleration.z) > 15);
+    bool upright = abs(a.acceleration.y) > 8.0;
 
-      if (isFlat || impact) {
+    if (!inFallMode) {
+      // A hard impact counts at once. Lying flat must last FALL_CONFIRM_MS,
+      // so briefly tilting the cane doesn't start a countdown.
+      if (isFlat) { if (flatSince == 0) flatSince = now; }
+      else flatSince = 0;
+
+      if (impact || (flatSince != 0 && now - flatSince > FALL_CONFIRM_MS)) {
         Serial.println("FALL DETECTED! Starting Timer...");
         inFallMode = true;
-        fallStartTime = millis();
+        fallStartTime = now;
         sosSent = false;
+        uprightSince = 0;
+        flatSince = 0;
       }
-    } 
+    }
     else {
-      // WE ARE FALLING: Handle Countdown
-      unsigned long timeElapsed = millis() - fallStartTime;
+      // FALL MODE: handle the countdown
+      unsigned long timeElapsed = now - fallStartTime;
 
-      // Slow Warning Beep
+      // Slow warning beep
       if ((timeElapsed / 500) % 2 == 0) digitalWrite(ALARM_PIN, HIGH);
       else digitalWrite(ALARM_PIN, LOW);
 
-      // Auto-Cancel if picked up
-      if (abs(a.acceleration.y) > 8.0) {
-         inFallMode = false;
-         digitalWrite(ALARM_PIN, LOW);
+      // Auto-cancel if the cane is picked up and held upright (not just bounced upright by the impact)
+      if (upright) {
+        if (uprightSince == 0) uprightSince = now;
+        if (now - uprightSince > UPRIGHT_CANCEL_MS) {
+          Serial.println("SOS cancelled: cane picked up.");
+          inFallMode = false;
+          digitalWrite(ALARM_PIN, LOW);
+        }
+      } else {
+        uprightSince = 0;
       }
 
-      // Time's up: SEND SOS
-      if (timeElapsed > 10000 && !sosSent) {
-        SerialBT.println("SOS"); 
+      // Time's up: send SOS
+      if (inFallMode && timeElapsed > SOS_COUNTDOWN_MS && !sosSent) {
+        SerialBT.println("SOS");
         sosSent = true;
         digitalWrite(ALARM_PIN, HIGH); delay(200); digitalWrite(ALARM_PIN, LOW);
       }

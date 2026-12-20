@@ -10,6 +10,7 @@
 
     <androidx.camera.view.PreviewView
         android:id="@+id/viewFinder"
+        android:contentDescription="@string/camera_describe_hint"
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
@@ -21,6 +22,7 @@
 
     <ImageButton
         android:id="@+id/btnBack"
+        android:contentDescription="@string/close_camera"
         android:layout_width="50dp"
         android:layout_height="50dp"
         android:background="?attr/selectableItemBackgroundBorderless"

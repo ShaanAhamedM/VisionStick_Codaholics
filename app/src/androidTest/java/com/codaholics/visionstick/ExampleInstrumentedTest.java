@@ -1,4 +1,4 @@
-package com.example.visionstick;
+package com.codaholics.visionstick;
 
 import android.content.Context;
 
@@ -21,6 +21,6 @@ public class ExampleInstrumentedTest {
     public void useAppContext() {
         // Context of the app under test.
         Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        assertEquals("com.example.visionstick", appContext.getPackageName());
+        assertEquals("com.codaholics.visionstick", appContext.getPackageName());
     }
 }
